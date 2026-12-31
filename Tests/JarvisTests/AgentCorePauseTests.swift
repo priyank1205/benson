@@ -5,6 +5,42 @@ import XCTest
 /// Taking the mouse pauses the task instead of killing it.
 final class AgentCorePauseTests: XCTestCase {
 
+    func testMouseBetweenClicksPausesOnlyTheForegroundTaskOnce() {
+        let id = UUID(), start = CGPoint(x: 20, y: 10), far = CGPoint(x: 200, y: 10)
+        var mouse = InputInjector.MouseTakeover(taskID: id, betweenActions: true)
+        mouse.begin(at: start)
+        mouse.record(start, at: 1, acting: true)
+        mouse.end()
+        XCTAssertNil(mouse.takeover(at: far, now: 1.01))
+        XCTAssertNil(mouse.takeover(at: CGPoint(x: 24, y: 10), now: 1.1))
+        XCTAssertEqual(mouse.takeover(at: far, now: 1.2), id)
+        XCTAssertNil(mouse.takeover(at: far, now: 1.3))
+
+        mouse = InputInjector.MouseTakeover(taskID: id, betweenActions: false)
+        mouse.record(start, at: 2, acting: true)
+        mouse.end()
+        XCTAssertNil(mouse.takeover(at: far, now: 2.2))
+    }
+
+    func testPointerRestoreCannotRearmAConfirmationOrFinishedTask() {
+        let id = UUID(), origin = CGPoint.zero, far = CGPoint(x: 200, y: 10)
+        var mouse = InputInjector.MouseTakeover(taskID: id, betweenActions: true)
+        mouse.begin(at: origin)
+        mouse.end()
+        mouse.record(far, at: 1, acting: false)
+        XCTAssertNil(mouse.takeover(at: far, now: 1.1))
+        mouse.disarm()
+        mouse.record(origin, at: 2, acting: false)
+        XCTAssertNil(mouse.takeover(at: far, now: 2.1))
+        mouse.begin(at: far)
+        mouse.end()
+        XCTAssertEqual(mouse.takeover(at: origin, now: 3), id)
+        mouse = InputInjector.MouseTakeover()
+        mouse.begin(at: origin)
+        mouse.record(origin, at: 4, acting: true)
+        XCTAssertNil(mouse.takeover(at: far, now: 4.1))
+    }
+
     func testContinueStyleCommandsResume() {
         for phrase in ["continue", "Continue.", "resume", "keep going", "go ahead", "carry on", "proceed",
                        "ok continue", "okay, keep going please", "Benson, continue", "yes go on",

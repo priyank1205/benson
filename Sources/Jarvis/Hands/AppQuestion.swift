@@ -49,7 +49,7 @@ struct AppQuestion: Equatable, Sendable {
         let loses = DialogConsequencePolicy.losesWork(choice.goes)
         if loses, !DialogConsequencePolicy.commandLosesWork(command, button: choice.goes) { return true }
         if let announced = DialogConsequencePolicy.announcement(in: text) {
-            return !DialogConsequencePolicy.commandAsksFor(announced, button: choice.goes, command: command)
+            return announced.needsSeparateApproval || !DialogConsequencePolicy.commandAsksFor(announced, button: choice.goes, command: command)
         }
         return command.isEmpty || !loses && (!DialogConsequencePolicy.leaves(choice.goes) || !parts.more.isEmpty)
     }

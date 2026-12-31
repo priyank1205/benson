@@ -20,7 +20,7 @@ public final class InputInjector: @unchecked Sendable {
     public var onMuteHotkey: (@Sendable () -> Void)?
     /// Whether macOS gave Benson the key.
     public var onHotkeyRegistration: (@Sendable (KeyCombo.Use, KeyCombo, Bool) -> Void)?
-    public var onHumanMouseOverride: (@Sendable () -> Void)?
+    public var onHumanMouseOverride: (@Sendable (UUID) -> Void)?
     /// Fired on every smooth glide step so our luminous custom Jarvis cursor rides in 0ms lockstep.
     public var onCursorGlideFrame: (@Sendable (CGPoint) -> Void)?
     /// C8: Hold-to-Talk Push-to-Talk callbacks (strictly disabled when `pushToTalkTrigger == .off`).
@@ -45,8 +45,7 @@ public final class InputInjector: @unchecked Sendable {
     private struct TapState: Sendable {
         var isAgentActing: Bool = false
         var actingGeneration: UInt64 = 0
-        var lastSyntheticPoint: CGPoint? = nil
-        var lastSyntheticAt: CFAbsoluteTime = 0
+        var mouse = MouseTakeover()
         var lastEscapeTime: CFAbsoluteTime = 0
         var hotkeys: [KeyCombo.Use: KeyCombo] = [:]
         /// Those macOS delivers itself. The event tap is there for the others.
@@ -302,6 +301,55 @@ public final class InputInjector: @unchecked Sendable {
         sinceSynthetic > humanOverrideMinDelaySeconds && distance > humanOverrideMinDistance
     }
 
+    /// The pointer belongs to a task, even in the gap between two of its clicks.
+    /// A confirmation, a pause or a task change must forget the old position.
+    struct MouseTakeover: Sendable {
+        let taskID: UUID?
+        let betweenActions: Bool
+
+        init(taskID: UUID? = nil, betweenActions: Bool = false) {
+            self.taskID = taskID
+            self.betweenActions = betweenActions
+        }
+
+        private(set) var anchor: CGPoint?
+        private var lastSyntheticAt: CFAbsoluteTime = 0
+
+        var needsAnchor: Bool { taskID != nil && betweenActions && anchor == nil }
+
+        mutating func begin(at position: CGPoint?) {
+            guard needsAnchor else { return }
+            // An Accessibility press may never move the physical pointer.
+            anchor = position
+            lastSyntheticAt = 0
+        }
+
+        mutating func record(_ point: CGPoint, at time: CFAbsoluteTime, acting: Bool) {
+            // A delayed cursor restore can update the position, but cannot rearm a pause.
+            guard taskID != nil, acting || anchor != nil else { return }
+            anchor = point
+            lastSyntheticAt = time
+        }
+
+        mutating func end() {
+            if !betweenActions { disarm() }
+        }
+
+        mutating func disarm() { anchor = nil }
+
+        mutating func takeover(at point: CGPoint, now: CFAbsoluteTime) -> UUID? {
+            guard let taskID, let anchor,
+                  InputInjector.shouldTriggerHumanMouseOverride(sinceSynthetic: now - lastSyntheticAt,
+                      distance: hypot(point.x - anchor.x, point.y - anchor.y)) else { return nil }
+            disarm()
+            return taskID
+        }
+    }
+
+    func monitorMouse(for taskID: UUID?, betweenActions: Bool) {
+        tapState.withLock { $0.mouse = MouseTakeover(taskID: taskID, betweenActions: betweenActions) }
+    }
+
     /// Current acting flag (thread-safe, testable).
     public var isCurrentlyActing: Bool {
         tapState.withLock { $0.isAgentActing }
@@ -311,9 +359,11 @@ public final class InputInjector: @unchecked Sendable {
     /// can NEVER prematurely clear `isAgentActing` for a newer burst.
     @discardableResult
     public func beginAgentActing() -> UInt64 {
-        tapState.withLock { state in
+        let position = tapState.withLock { $0.mouse.needsAnchor } ? CGEvent(source: nil)?.location : nil
+        return tapState.withLock { state in
             state.actingGeneration &+= 1
             state.isAgentActing = true
+            state.mouse.begin(at: position)
             return state.actingGeneration
         }
     }
@@ -322,7 +372,7 @@ public final class InputInjector: @unchecked Sendable {
         tapState.withLock { state in
             guard state.actingGeneration == token else { return }
             state.isAgentActing = false
-            state.lastSyntheticPoint = nil
+            state.mouse.end()
         }
     }
 
@@ -330,7 +380,7 @@ public final class InputInjector: @unchecked Sendable {
         tapState.withLock { state in
             state.actingGeneration &+= 1
             state.isAgentActing = acting
-            if !acting { state.lastSyntheticPoint = nil }
+            if !acting { state.mouse.disarm() }
         }
     }
 
@@ -626,24 +676,17 @@ public final class InputInjector: @unchecked Sendable {
     }
 
     private func handleTapEvent(type: CGEventType, event: CGEvent) {
-        // Ultra-fast idle mouseMoved path: single ~4 ns unfair-lock read, zero Date()/event.location calls!
         if type == .mouseMoved {
-            let snap: (acting: Bool, synthPt: CGPoint?, synthAt: CFAbsoluteTime) = tapState.withLock { state in
-                guard state.isAgentActing else { return (false, nil, 0) }
-                return (true, state.lastSyntheticPoint, state.lastSyntheticAt)
+            // One lock read while idle. Consume a takeover only once, on the tap thread.
+            guard tapState.withLock({ $0.mouse.anchor != nil }),
+                  event.getIntegerValueField(.eventSourceUserData) != Self.syntheticEventTag else { return }
+            let point = event.location
+            let taskID = tapState.withLock { state -> UUID? in
+                guard let id = state.mouse.takeover(at: point, now: CFAbsoluteTimeGetCurrent()) else { return nil }
+                state.isAgentActing = false
+                return id
             }
-            guard snap.acting else { return }
-            if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag {
-                return
-            }
-            let sinceSynth = CFAbsoluteTimeGetCurrent() - snap.synthAt
-            guard sinceSynth > Self.humanOverrideMinDelaySeconds, let synthPt = snap.synthPt else { return }
-            let loc = event.location
-            let dist = hypot(loc.x - synthPt.x, loc.y - synthPt.y)
-            if Self.shouldTriggerHumanMouseOverride(sinceSynthetic: sinceSynth, distance: dist) {
-                tapState.withLock { $0.isAgentActing = false }
-                onHumanMouseOverride?()
-            }
+            if let taskID { onHumanMouseOverride?(taskID) }
             return
         }
 
@@ -1579,8 +1622,7 @@ public final class InputInjector: @unchecked Sendable {
     private func recordSyntheticPoint(_ pt: CGPoint) {
         let now = CFAbsoluteTimeGetCurrent()
         tapState.withLock { state in
-            state.lastSyntheticPoint = pt
-            state.lastSyntheticAt = now
+            state.mouse.record(pt, at: now, acting: state.isAgentActing)
         }
     }
 

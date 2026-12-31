@@ -466,7 +466,12 @@ private final class CachedDailyDateFormatter: @unchecked Sendable {
 public final class JarvisOrchestrator {
     public static let shared = JarvisOrchestrator()
 
-    private var activeTask: Task<Void, Never>?
+    private var activeTask: Task<Void, Never>? {
+        didSet {
+            InputInjector.shared.monitorMouse(for: activeTask == nil ? nil : activeTaskID,
+                                              betweenActions: !AppState.shared.backgroundModeEnabled)
+        }
+    }
     private var activeTaskID: UUID = UUID()
     /// Commands that go on by themselves.
     private let leftCommands = LeftCommands()

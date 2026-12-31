@@ -489,8 +489,9 @@ public final class SafetyGate {
 
     /// High-risk phrases that require confirmation even inside longer dialog/menu labels.
     private nonisolated static let unambiguousDangerousUIPhrases: [String] = [
+        "move to trash", "move to the trash", "move to bin", "move to the bin", "empty bin",
         "empty trash", "permanently delete", "delete account", "remove account",
-        "submit payment", "pay now", "buy now", "place order", "complete purchase",
+        "submit payment", "confirm payment", "confirm and pay", "pay now", "buy now", "place order", "complete purchase",
         "wire transfer", "bank transfer", "shut down", "always allow", "grant access",
         "authorize access", "erase all", "format disk"
     ]
@@ -498,7 +499,7 @@ public final class SafetyGate {
     /// Action-button keywords checked via whole-word boundaries ONLY on concise UI controls (<= 36 chars),
     /// preventing false confirmations on long YouTube video titles or article links.
     private nonisolated static let shortButtonDangerousWords: [String] = [
-        "delete", "erase", "send", "purchase", "checkout", "withdraw", "transfer",
+        "delete", "erase", "send", "pay", "buy", "purchase", "checkout", "withdraw", "transfer",
         "restart", "sign out", "log out", "authorize", "approve", "uninstall"
     ]
 
@@ -1534,16 +1535,17 @@ public final class SafetyGate {
         return action.pressedKeys.map { $0.lowercased() } == ["space"]
     }
 
-    /// The question for a plain yes to a dialog that announces something hard to take back, unless the user just
-    /// asked for exactly that.
+    /// A generic button inherits the consequences announced by the dialog.
     private nonisolated static func dialogRisk(
         _ outbound: SafetyOutboundContext, button: String, summary: String, webTainted: Bool
     ) -> SafetyRisk? {
         guard let dialog = outbound.dialog, let announced = DialogConsequencePolicy.announcement(in: dialog.text),
               // "Close" puts away a dialog about anything else.
               announced.acts.contains(.lose) || !DialogConsequencePolicy.leaves(button) || DialogConsequencePolicy.isBareAssent(button),
-              !DialogConsequencePolicy.commandAsksFor(announced, button: button, command: outbound.userCommand, answering: outbound.answeredQuestion,
-                                                      wasThere: outbound.dialogWasThere) else { return nil }
+              announced.needsSeparateApproval || !DialogConsequencePolicy.commandAsksFor(
+                announced, button: button, command: outbound.userCommand, answering: outbound.answeredQuestion,
+                wasThere: outbound.dialogWasThere
+              ) else { return nil }
         return SafetyRisk(
             reason: "Agrees to a dialog that \(announced.consequence)",
             summary: summary,
@@ -1699,7 +1701,7 @@ public final class SafetyGate {
     nonisolated static func givesRiskyOrder(_ text: String, said: String) -> Bool {
         let norm = normalizeForInspection(text), spoken = said.lowercased()
         if matchesDangerousShellPattern(norm: norm, rawLow: text.lowercased()) { return true }
-        return (destructiveInPrompts + shortButtonDangerousWords + unambiguousDangerousUIPhrases + ["publish", "deploy", "push", "buy", "pay"])
+        return (destructiveInPrompts + shortButtonDangerousWords + unambiguousDangerousUIPhrases + ["publish", "deploy", "push"])
             .contains { containsWholePhrase($0, in: norm) && !containsWholePhrase($0, in: spoken) }
     }
 

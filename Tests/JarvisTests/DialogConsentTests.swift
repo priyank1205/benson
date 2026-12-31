@@ -151,7 +151,7 @@ final class DialogConsentTests: XCTestCase {
         XCTAssertNil(key("return", defaultButton: "", in: nil))
     }
 
-    func testNoQuestionWhenTheUserJustAskedForExactlyThat() {
+    func testOriginalCommandDoesNotAuthorizeSendingDeletingOrPaying() throws {
         for (dialog, command) in [
             (bin, "empty the bin"),
             (bin, "delete all the notes in the bin"),
@@ -159,10 +159,23 @@ final class DialogConsentTests: XCTestCase {
             ("Are you sure you want to delete “Holiday plan”?", "delete this note"),
             ("Your message will be sent to 240 people.", "write to everyone and send it to all of them"),
             ("You will be charged $49.99 today.", "buy it"),
-            ("Do you want to replace the existing file?", "save it and replace the old one"),
-            ("Your computer will restart to finish installing.", "restart the computer"),
             (bin, "click OK"),
             (bin, "press the OK button please"),
+        ] {
+            let risk = try XCTUnwrap(press("OK", in: dialog, command: command), command)
+            XCTAssertTrue(SafetyGate.shouldAsk(for: risk, confirmationsEnabled: true))
+            XCTAssertFalse(risk.canAlwaysAllow)
+            XCTAssertNil(risk.autoProceedSeconds)
+            XCTAssertNotNil(key("return", defaultButton: "OK", in: dialog, command: command), command)
+            let question = AppQuestion(text: dialog, buttons: ["OK", "Cancel"])
+            XCTAssertTrue(question.needsYes(try XCTUnwrap(question.choice), command: command), command)
+        }
+    }
+
+    func testNoQuestionWhenTheUserJustAskedForExactlyThat() {
+        for (dialog, command) in [
+            ("Do you want to replace the existing file?", "save it and replace the old one"),
+            ("Your computer will restart to finish installing.", "restart the computer"),
         ] {
             XCTAssertNil(press("OK", in: dialog, command: command), "\(dialog) | \(command)")
         }
@@ -227,7 +240,7 @@ final class DialogConsentTests: XCTestCase {
         for other in ["escape", "tab", "shift+return", "down"] {
             XCTAssertNil(key(other, defaultButton: "OK", in: bin), other)
         }
-        XCTAssertNil(key("return", defaultButton: "OK", in: bin, command: "delete all of them"))
+        XCTAssertNotNil(key("return", defaultButton: "OK", in: bin, command: "delete all of them"))
         let typed = SafetyGate.evaluateRisk(
             for: ActionStep(op: "type_text", text: "yes\n"), frontmostApp: "Notes",
             outbound: SafetyOutboundContext(dialog: DialogFacts(text: bin, defaultButton: "OK"))

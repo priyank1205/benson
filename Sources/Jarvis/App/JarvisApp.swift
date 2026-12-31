@@ -703,9 +703,12 @@ public final class JarvisAppDelegate: NSObject, NSApplicationDelegate, NSPopover
                 StatusPillController.shared.talkShortcutPressed()
             }
         }
-        InputInjector.shared.onHumanMouseOverride = {
+        InputInjector.shared.onHumanMouseOverride = { taskID in
             Task { @MainActor in
-                JarvisOrchestrator.shared.pauseForUserTakeover()
+                let brain = JarvisOrchestrator.shared
+                guard brain.runningTaskID == taskID, AppState.shared.pendingConfirmation == nil,
+                      AppState.shared.phase != .confirming else { return }
+                brain.pauseForUserTakeover()
             }
         }
         InputInjector.shared.onCursorGlideFrame = { pt in

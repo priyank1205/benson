@@ -205,6 +205,21 @@ final class RequestedSiteAndSendTests: XCTestCase {
         XCTAssertFalse(SafetyGate.isPlainSendButton("send money"))
     }
 
+    func testPaymentAndTrashControlsRequireARealAnswer() throws {
+        for label in ["Pay", "Pay $12", "Confirm and pay", "Confirm payment", "Buy", "Move to Trash", "Move to the Bin"] {
+            for step in [press(label), ActionStep(op: "click", x: 10, y: 10), ActionStep(op: "ax_menu", target: "File > " + label)] {
+                let risk = try XCTUnwrap(SafetyGate.evaluateRisk(for: step, frontmostApp: "Safari",
+                    targetElementTitle: step.op == "click" ? label : ""), label)
+                XCTAssertTrue(SafetyGate.shouldAsk(for: risk, confirmationsEnabled: true), label)
+                XCTAssertFalse(risk.canAlwaysAllow, label)
+                XCTAssertNil(risk.autoProceedSeconds, label)
+            }
+        }
+        for label in ["Payment methods", "Buyer reviews", "Open Trash", "How to buy a used car that will not break down"] {
+            XCTAssertNil(SafetyGate.evaluateRisk(for: press(label), frontmostApp: "Safari"), label)
+        }
+    }
+
     func testHardBlocksAndPaymentsAreNeverSkipped() {
         let context = outbound(typed: "pay now", title: "Checkout", dictation: "pay now and submit", requested: true)
         XCTAssertNotNil(SafetyGate.evaluateRisk(

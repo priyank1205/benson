@@ -31,6 +31,10 @@ public enum DialogConsequencePolicy {
         /// The sentences that say it, for the card.
         public var sentence: String
 
+        /// Asking Benson to send, delete or pay starts the task. Only a separate
+        /// approval can authorize the action, even when the button just says OK.
+        var needsSeparateApproval: Bool { !acts.isDisjoint(with: [.send, .remove, .pay]) }
+
         /// "... says something will be deleted", for the reason on the card and in the log.
         public var consequence: String {
             for (act, text) in [
